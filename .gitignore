@@ -1,0 +1,34 @@
+# Notas internas (no públicas)
+notes/
+
+# Unreal Engine
+Showroom/Binaries/
+Showroom/DerivedDataCache/
+Showroom/Intermediate/
+Showroom/Saved/
+Showroom/Build/
+Showroom/*.sln
+Showroom/.vs/
+Showroom/.vsconfig
+Showroom/Plugins/*/Binaries/
+Showroom/Plugins/*/Intermediate/
+
+# Plugins y herramientas externas (descargables por separado)
+Showroom/Plugins/glTFRuntime/
+tools/BeamNGLevelImporter/
+
+# Assets 3D exportados y archivos pesados de usuario
+GarageData/cars/*.glb
+GarageData/cars/*.gltf
+GarageData/cars/*.bin
+*.blend
+*.blend1
+*.fbx
+*.uasset
+*.umap
+
+# Sistema operativo y Python
+.DS_Store
+Thumbs.db
+__pycache__/
+*.pyc
