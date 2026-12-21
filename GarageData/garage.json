@@ -1,5 +1,7 @@
 {
+  "$schema": "./garage.schema.json",
   "version": 1,
   "cars_folder": "cars",
+  "slots": [],
   "vehicles": []
 }

@@ -1,0 +1,166 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/VilladaV/BeamNGSlot/GarageData/garage.schema.json",
+  "title": "BeamNGSlot Garage Configuration",
+  "description": "Esquema de persistencia para slots de parqueo, vehículos cargados dinámicamente en runtime y estado interactivo del showroom.",
+  "type": "object",
+  "required": ["version", "cars_folder", "slots", "vehicles"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Ruta relativa o URL al esquema JSON."
+    },
+    "version": {
+      "type": "integer",
+      "minimum": 1,
+      "description": "Versión del formato de archivo de garaje."
+    },
+    "cars_folder": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Subcarpeta relativa a GarageData que contiene los archivos .glb de vehículos."
+    },
+    "slots": {
+      "type": "array",
+      "description": "Puntos de estacionamiento predefinidos dentro del mapa del showroom.",
+      "items": {
+        "$ref": "#/definitions/ParkingSlot"
+      }
+    },
+    "vehicles": {
+      "type": "array",
+      "description": "Vehículos registrados en el showroom y sus transformaciones guardadas.",
+      "items": {
+        "$ref": "#/definitions/VehicleEntry"
+      }
+    }
+  },
+  "definitions": {
+    "Vector3": {
+      "type": "object",
+      "required": ["x", "y", "z"],
+      "additionalProperties": false,
+      "properties": {
+        "x": { "type": "number" },
+        "y": { "type": "number" },
+        "z": { "type": "number" }
+      }
+    },
+    "Rotator3": {
+      "type": "object",
+      "description": "Rotación en grados siguiendo la convención de Unreal Engine (Pitch=Y, Yaw=Z, Roll=X).",
+      "required": ["pitch", "yaw", "roll"],
+      "additionalProperties": false,
+      "properties": {
+        "pitch": { "type": "number" },
+        "yaw": { "type": "number" },
+        "roll": { "type": "number" }
+      }
+    },
+    "Transform": {
+      "type": "object",
+      "required": ["location", "rotation"],
+      "additionalProperties": false,
+      "properties": {
+        "location": {
+          "$ref": "#/definitions/Vector3",
+          "description": "Posición en centímetros (unidades nativas de Unreal Engine)."
+        },
+        "rotation": {
+          "$ref": "#/definitions/Rotator3"
+        },
+        "scale": {
+          "type": "number",
+          "minimum": 0.01,
+          "default": 1.0,
+          "description": "Escala uniforme del vehículo."
+        }
+      }
+    },
+    "ParkingSlot": {
+      "type": "object",
+      "required": ["slot_id", "label", "transform"],
+      "additionalProperties": false,
+      "properties": {
+        "slot_id": {
+          "type": "string",
+          "pattern": "^[a-z0-9_-]+$",
+          "description": "Identificador único del slot (ej. garage_01, driveway_02)."
+        },
+        "label": {
+          "type": "string",
+          "description": "Nombre legible mostrado en la interfaz de usuario."
+        },
+        "zone": {
+          "type": "string",
+          "description": "Zona del entorno (ej. garage, driveway, street)."
+        },
+        "transform": {
+          "$ref": "#/definitions/Transform"
+        }
+      }
+    },
+    "VehicleState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "lights_on": {
+          "type": "boolean",
+          "default": false
+        },
+        "open_parts": {
+          "type": "array",
+          "description": "Lista de prefijos de partes articuladas actualmente abiertas (ej. DOOR_FL, HOOD).",
+          "items": {
+            "type": "string",
+            "enum": ["DOOR_FL", "DOOR_FR", "DOOR_RL", "DOOR_RR", "HOOD", "TRUNK"]
+          },
+          "uniqueItems": true
+        }
+      }
+    },
+    "VehicleEntry": {
+      "type": "object",
+      "required": ["id", "display_name", "file", "placement_mode", "transform"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^[a-zA-Z0-9_-]+$",
+          "description": "Identificador único de la instancia del vehículo."
+        },
+        "display_name": {
+          "type": "string",
+          "description": "Nombre visible del vehículo en el showroom."
+        },
+        "file": {
+          "type": "string",
+          "pattern": "^.+\\.glb$",
+          "description": "Nombre del archivo .glb dentro de cars_folder."
+        },
+        "visible": {
+          "type": "boolean",
+          "default": true,
+          "description": "Indica si el vehículo debe instanciarse en la escena al cargar."
+        },
+        "placement_mode": {
+          "type": "string",
+          "enum": ["slot", "free"],
+          "description": "'slot' vincula el vehículo a un ParkingSlot; 'free' usa su transformación manual libre."
+        },
+        "slot_id": {
+          "type": ["string", "null"],
+          "description": "ID del slot asignado cuando placement_mode es 'slot'."
+        },
+        "transform": {
+          "$ref": "#/definitions/Transform",
+          "description": "Transformación manual (usada cuando placement_mode es 'free' o como respaldo)."
+        },
+        "state": {
+          "$ref": "#/definitions/VehicleState"
+        }
+      }
+    }
+  }
+}
