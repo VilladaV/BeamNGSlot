@@ -387,6 +387,42 @@ def tune_pbr_materials(bng_extras=None):
             report["chrome"].append(mat.name)
             continue
 
+        # 3.5 Rines/llantas oscuros con mapa AO blanco (mods como zL_wheels_*_black usan textura _AO blanca sin baseColorFactor)
+        base_img_name = ""
+        if has_base_tex:
+            from_node = base_sock.links[0].from_node
+            if from_node and getattr(from_node, "type", "") == "TEX_IMAGE" and getattr(from_node, "image", None):
+                base_img_name = from_node.image.name.lower()
+
+        is_black_ao_wheel = (
+            ("black" in lower_name)
+            and any(k in lower_name for k in ("wheel", "rim", "forged", "janta", "alloy", "brake", "caliper"))
+            and (not has_base_tex or any(h in base_img_name for h in ("_ao", "ao.", "null", "white")))
+        )
+        if is_black_ao_wheel:
+            if has_base_tex:
+                # Multiplicar el mapa AO por negro satinado forjado para conservar sombras en los radios
+                orig_link = base_sock.links[0]
+                src_socket = orig_link.from_socket
+                nt = mat.node_tree
+                nt.links.remove(orig_link)
+                mix_node = nt.nodes.new("ShaderNodeMix")
+                mix_node.data_type = "RGBA"
+                mix_node.blend_type = "MULTIPLY"
+                mix_node.inputs["Factor"].default_value = 1.0
+                # En Blender 4/5 ShaderNodeMix RGBA usa entradas A (idx 6) y B (idx 7) -> Result (idx 2)
+                mix_node.inputs[7].default_value = (0.022, 0.024, 0.028, 1.0)
+                nt.links.new(src_socket, mix_node.inputs[6])
+                nt.links.new(mix_node.outputs[2], base_sock)
+            else:
+                _set_bsdf_input(bsdf, ("Base Color",), (0.022, 0.024, 0.028, 1.0), force_unlink=True)
+            _set_bsdf_input(bsdf, ("Metallic",), 0.85, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Roughness",), 0.22, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Coat Weight", "Clearcoat"), 0.55, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Coat Roughness", "Clearcoat Roughness"), 0.06, force_unlink=True)
+            report["dark_interior"].append(f"{mat.name} (satin_black_wheel)")
+            continue
+
         # 4. Materiales interiores / trim oscuros sin textura base (en BeamNG vienen sin baseColorMap -> blanco por defecto)
         if not has_base_tex:
             if "glossy_black" in lower_name or "piano" in lower_name:

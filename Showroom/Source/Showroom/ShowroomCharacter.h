@@ -47,6 +47,8 @@ public:
 protected:
 	void OnMouseX(float Value);
 	void OnMouseY(float Value);
+	void OnZoomIn();
+	void OnZoomOut();
 	void OnInteractPart();
 	void OnToggleInterior();
 	void OnToggleLights();
@@ -71,6 +73,17 @@ protected:
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Showroom|Interaction")
 	float PlacementRotateSpeedDeg = 75.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Showroom|Camera")
+	float DefaultCameraFOV = 62.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Showroom|Camera")
+	float MinCameraFOV = 32.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Showroom|Camera")
+	float MaxCameraFOV = 82.0f;
+
+	float TargetCameraFOV = 62.0f;
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "Showroom|Movement")
 	float WalkSpeed = 280.0f;

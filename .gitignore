@@ -19,6 +19,8 @@ Showroom/Plugins/glTFRuntime/
 tools/BeamNGLevelImporter/
 tools/pbr/
 tools/hdri/
+tools/models/
+tools/research/
 
 # Assets 3D exportados y archivos pesados de usuario / terceros
 GarageData/cars/*.glb
@@ -27,6 +29,7 @@ GarageData/cars/*.bin
 Showroom/Content/BeamNG*/
 Showroom/Content/Private/
 Showroom/Content/Studios/
+Showroom/Content/ReferenceStudy/
 Showroom/Content/HDRI/
 Showroom/Content/Textures/PBR/
 *.blend
@@ -39,6 +42,7 @@ Showroom/Content/Textures/PBR/
 !Showroom/Content/Maps/L_Showroom_Courtyard.umap
 !Showroom/Content/Materials/M_Showroom_*.uasset
 !Showroom/Content/Materials/M_Courtyard_*.uasset
+!Showroom/Content/Textures/CarPaint/*.uasset
 
 # Sistema operativo y Python
 .DS_Store
