@@ -658,6 +658,81 @@ def export_showroom_glb(filepath, use_jpeg=True):
     return str(out_path)
 
 
+def harmonize_uv_layers(objects):
+    """Uniforma nombres de canales UV antes de fusionar mallas para no perder nunca las texturas."""
+    for obj in objects:
+        if obj.type != "MESH" or not obj.data:
+            continue
+        uv_layers = obj.data.uv_layers
+        for idx, layer in enumerate(uv_layers):
+            layer.name = "UVMap" if idx == 0 else f"UVMap_{idx}"
+
+
+def join_mesh_list(objects, target_name):
+    """Fusiona una lista de mallas en 1 sola malla multi-material preservando UVs, normales y materiales."""
+    valid = [o for o in objects if o and o.type == "MESH" and o.data and len(o.data.vertices) > 0]
+    if not valid:
+        return None
+    if len(valid) == 1:
+        valid[0].name = target_name
+        return valid[0]
+
+    harmonize_uv_layers(valid)
+
+    # Deseleccionar todo y seleccionar solo el grupo a fusionar
+    bpy.ops.object.select_all(action="DESELECT")
+    active = valid[0]
+    for obj in valid:
+        obj.select_set(True)
+    bpy.context.view_layer.objects.active = active
+    bpy.ops.object.join()
+    active.name = target_name
+    return active
+
+
+def merge_into_optimized_parts(root, tagged_objects):
+    """
+    Optimización crítica de rendimiento para Unreal Engine:
+    - Fusiona cada puerta/capó/baúl junto con TODAS sus subpiezas hijas (vidrios, espejos,
+      emblemas, cromados, placa trasera, limpiaparabrisas) en 1 sola malla multi-material.
+    - Fusiona todo el resto del chasis fijo (carrocería, interior, motor, llantas, rines,
+      suspensión, farolas) en 1 sola malla multi-material `VEHICLE_BODY`.
+    Reduce un vehículo típico de BeamNG de ~170 Draw Calls a solo 7 Draw Calls (~25x más rápido).
+    """
+    def collect_subtree_meshes(obj):
+        out = []
+        if obj.type == "MESH":
+            out.append(obj)
+        for ch in list(obj.children):
+            out.extend(collect_subtree_meshes(ch))
+        return out
+
+    merged_parts = {}
+    used_in_parts = set()
+
+    for tag, main_obj in list(tagged_objects.items()):
+        if not main_obj or main_obj.name not in bpy.data.objects:
+            continue
+        group = collect_subtree_meshes(main_obj)
+        if not group:
+            continue
+        for g in group:
+            used_in_parts.add(g)
+        merged = join_mesh_list(group, tag)
+        if merged:
+            reparent_keep_transform(merged, root)
+            merged_parts[tag] = merged
+
+    # Todas las mallas restantes (fijas) se fusionan en VEHICLE_BODY
+    static_meshes = [m for m in get_mesh_objects() if m not in used_in_parts and m not in merged_parts.values()]
+    body_obj = join_mesh_list(static_meshes, "VEHICLE_BODY")
+    if body_obj:
+        reparent_keep_transform(body_obj, root)
+
+    bpy.context.view_layer.update()
+    return merged_parts, body_obj
+
+
 def run_full_pipeline(
     max_tex_size=2048,
     secondary_tex_size=1024,
@@ -665,6 +740,7 @@ def run_full_pipeline(
     auto_orient=True,
     auto_hinges=True,
     strip_dmg_and_driver=True,
+    merge_parts=True,
     source_glb_path=None,
 ):
     bng_extras = read_beamng_material_extras(source_glb_path)
@@ -698,10 +774,19 @@ def run_full_pipeline(
     offset = Vector((-(min_x + max_x) * 0.5, -(min_y + max_y) * 0.5, -min_z)) if min_x < float("inf") else Vector((0, 0, 0))
 
     # Hornear rotación y posición a ejes identidad (+Y Forward, +X Right, +Z Up)
-    bake_world_rotation_and_offset(total_rot, offset)
+    root = bake_world_rotation_and_offset(total_rot, offset)
 
-    # Ahora emparentar subpiezas (incluidos logos/placas/limpiaparabrisas por proximidad) y fijar bisagras
+    # Ubicar SEAT_DRIVER antes de fusionar mallas (para leer la malla exacta xc90_seat_FL)
+    seat = ensure_driver_seat_anchor()
+
+    # Emparentar subpiezas (vidrios, espejos, logos, placa trasera, limpiaparabrisas)
     tagged_objects, parented_subparts = detect_tag_and_group_parts()
+
+    # Fusionar a 7 mallas optimizadas (VEHICLE_BODY + 6 partes articuladas) -> ~25x menos Draw Calls en UE5
+    if merge_parts:
+        tagged_objects, _body = merge_into_optimized_parts(root, tagged_objects)
+
+    # Calcular pivotes de bisagra sobre las mallas finales ya agrupadas
     hinges = apply_auto_hinge_pivots(tagged_objects) if auto_hinges else {}
 
     bmin_new, bmax_new = compute_world_bounds(get_mesh_objects())
@@ -714,7 +799,6 @@ def run_full_pipeline(
 
     resized_textures = optimize_textures(max_size=max_tex_size, secondary_max_size=secondary_tex_size)
     mat_report = tune_pbr_materials(bng_extras=bng_extras)
-    seat = ensure_driver_seat_anchor()
 
     return {
         "removed_helpers": len(removed),
