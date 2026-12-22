@@ -8,6 +8,7 @@ Showroom/Intermediate/
 Showroom/Saved/
 Showroom/Build/
 Showroom/*.sln
+Showroom/*.slnx
 Showroom/.vs/
 Showroom/.vsconfig
 Showroom/Plugins/*/Binaries/
