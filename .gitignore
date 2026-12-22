@@ -17,6 +17,8 @@ Showroom/Plugins/*/Intermediate/
 # Plugins y herramientas externas (descargables por separado)
 Showroom/Plugins/glTFRuntime/
 tools/BeamNGLevelImporter/
+tools/pbr/
+tools/hdri/
 
 # Assets 3D exportados y archivos pesados de usuario / terceros
 GarageData/cars/*.glb
@@ -24,6 +26,9 @@ GarageData/cars/*.gltf
 GarageData/cars/*.bin
 Showroom/Content/BeamNG*/
 Showroom/Content/Private/
+Showroom/Content/Studios/
+Showroom/Content/HDRI/
+Showroom/Content/Textures/PBR/
 *.blend
 *.blend1
 *.fbx
@@ -31,7 +36,9 @@ Showroom/Content/Private/
 *.umap
 # Permitir únicamente los assets originales y livianos del showroom base
 !Showroom/Content/Maps/L_Showroom.umap
+!Showroom/Content/Maps/L_Showroom_Courtyard.umap
 !Showroom/Content/Materials/M_Showroom_*.uasset
+!Showroom/Content/Materials/M_Courtyard_*.uasset
 
 # Sistema operativo y Python
 .DS_Store
