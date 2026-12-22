@@ -18,7 +18,7 @@ Funciona de dos maneras:
 bl_info = {
     "name": "BeamNGSlot Car Prep",
     "author": "VilladaV",
-    "version": (0, 2, 0),
+    "version": (0, 3, 0),
     "blender": (4, 2, 0),
     "location": "View3D > Sidebar > BeamNGSlot",
     "description": "Normaliza vehículos .glb de BeamNG para carga dinámica en Unreal Engine 5.9 (glTFRuntime)",
@@ -26,15 +26,17 @@ bl_info = {
 }
 
 import argparse
+import json
 import math
 import os
 import re
+import struct
 import sys
 from pathlib import Path
 
 import bmesh
 import bpy
-from mathutils import Matrix, Vector
+from mathutils import Euler, Matrix, Vector
 
 
 # ---------------------------------------------------------------------------
@@ -43,7 +45,6 @@ from mathutils import Matrix, Vector
 
 INTERACTABLE_TAGS = ("DOOR_FL", "DOOR_FR", "DOOR_RL", "DOOR_RR", "HOOD", "TRUNK")
 
-# Patrones para detectar los paneles principales articulados en exportaciones de BeamNG
 PART_PATTERNS = [
     ("DOOR_FL", [r"door.*_fl\b", r"door.*front.*l\b", r"door_fl", r"frontdoor.*l\b", r"door_l\b", r"door_left"]),
     ("DOOR_FR", [r"door.*_fr\b", r"door.*front.*r\b", r"door_fr", r"frontdoor.*r\b", r"door_r\b", r"door_right"]),
@@ -53,84 +54,69 @@ PART_PATTERNS = [
     ("TRUNK", [r"\btrunk\b", r"_trunk\b", r"trunk_", r"tailgate\b", r"_tailgate\b", r"hatch\b", r"\bboot\b"]),
 ]
 
-# Patrones de subpiezas que deben moverse junto a su puerta/capó/baúl (vidrios, espejos, molduras)
 SUBPART_PATTERNS = {
     "DOOR_FL": [r"doorglass.*_fl", r"door_fl_", r"doortrim.*_fl", r"doorpanel.*_fl", r"doorhandle.*_fl", r"mirror.*_l\b", r"mirror_l_", r"mirror_signal.*_l"],
     "DOOR_FR": [r"doorglass.*_fr", r"door_fr_", r"doortrim.*_fr", r"doorpanel.*_fr", r"doorhandle.*_fr", r"mirror.*_r\b", r"mirror_r_", r"mirror_signal.*_r"],
     "DOOR_RL": [r"doorglass.*_rl", r"door_rl_", r"doortrim.*_rl", r"doorpanel.*_rl", r"doorhandle.*_rl"],
     "DOOR_RR": [r"doorglass.*_rr", r"door_rr_", r"doortrim.*_rr", r"doorpanel.*_rr", r"doorhandle.*_rr"],
     "HOOD": [r"_hood_", r"hood_"],
-    "TRUNK": [r"tailgateglass", r"tailgate_", r"trunkglass", r"trunk_", r"hatchglass", r"hatch_"],
+    "TRUNK": [
+        r"tailgateglass", r"tailgate_", r"trunkglass", r"trunk_", r"hatchglass", r"hatch_",
+        r"wiper_r\b", r"wiper_rear", r"licenseplate_r", r"lettering",
+    ],
 }
 
-# Mallas secundarias que no deben robar el prefijo principal si existen paneles de puerta/capó
-EXCLUDE_FROM_MAIN_PART = (
-    "glass",
-    "window",
-    "mirror",
-    "handle",
-    "panel",
-    "interior",
-    "trim",
-    "hinge",
-    "latch",
-    "badge",
-    "logo",
-    "light",
-    "chmsl",
-    "card",
-    "speaker",
+# Mallas pequeñas candidatas a emparentarse espacialmente si están pegadas a una puerta/capó/baúl
+SPATIAL_ATTACHMENT_HINTS = (
+    "letter", "logo", "badge", "emblem", "wiper", "plate", "handle", "trim",
+    "chmsl", "spoiler", "camera", "latch", "script",
 )
 
-# Patrones de objetos basura/auxiliares que BeamNG/mods incluyen en el .glb
+EXCLUDE_FROM_MAIN_PART = (
+    "glass", "window", "mirror", "handle", "panel", "interior", "trim",
+    "hinge", "latch", "badge", "logo", "letter", "light", "chmsl",
+    "card", "speaker", "wiper", "plate",
+)
+
 GARBAGE_NODE_PATTERNS = (
-    r"_dmg\b",
-    r"_dmg\.",
-    r"\bdmg_",
-    r"\bhotw_",
-    r"\binvis\b",
-    r"glass_invisible",
-    r"\bdummy\b",
-    r"driver_prop",
-    r"stig",
+    r"_dmg\b", r"_dmg\.", r"\bdmg_", r"\bhotw_", r"\binvis\b",
+    r"glass_invisible", r"\bdummy\b", r"driver_prop", r"stig",
 )
 
 GARBAGE_MATERIAL_NAMES = ("invis", "glass_invisible", "hotw_anchor", "null")
 
-# Sufijos de texturas auxiliares PBR que pueden reducirse de forma segura a 1024px para ahorrar VRAM
 SECONDARY_TEX_HINTS = ("_r", "_m", "_cc", "_ao", "_b", "_p", "_n", ".normal", "rough", "metal", "spec", "occ")
 
-MATERIAL_PROFILES = {
-    "paint": {
-        "keywords": ("paint", "carpaint"),
-        "roughness": 0.12,
-        "metallic": 0.25,
-        "coat_weight": 1.0,
-        "coat_roughness": 0.03,
-    },
-    "glass": {
-        "keywords": ("glass", "window", "windshield", "windscreen"),
-        "exclude": ("invis", "dmg"),
-        "roughness": 0.04,
-        "metallic": 0.0,
-        "coat_weight": 0.5,
-        "coat_roughness": 0.02,
-    },
-    "chrome": {
-        "keywords": ("chrome", "alloy", "rim", "silver"),
-        "roughness": 0.08,
-        "metallic": 1.0,
-        "coat_weight": 0.0,
-        "coat_roughness": 0.05,
-    },
-    "tire": {
-        "keywords": ("tire", "tyre", "rubber"),
-        "roughness": 0.78,
-        "metallic": 0.0,
-        "coat_weight": 0.0,
-        "coat_roughness": 0.2,
-    },
-}
+
+# ---------------------------------------------------------------------------
+# Lectura de metadatos nativos de BeamNG (extras.bngMaterial en el .glb)
+# ---------------------------------------------------------------------------
+
+def read_beamng_material_extras(glb_path):
+    """
+    BeamNG incrusta en el glTF `extras.bngMaterial` con el color exacto de pintura del rol
+    (`instanceColor`), `instanceDiffuse`, `clearCoatFactor` y `translucent`.
+    """
+    result = {}
+    if not glb_path or not Path(glb_path).exists():
+        return result
+    try:
+        with open(glb_path, "rb") as f:
+            magic, _ver, _total = struct.unpack("<4sII", f.read(12))
+            if magic != b"glTF":
+                return result
+            chunk_len, chunk_type = struct.unpack("<I4s", f.read(8))
+            if chunk_type != b"JSON":
+                return result
+            data = json.loads(f.read(chunk_len).decode("utf-8"))
+        for mat in data.get("materials", []):
+            name = mat.get("name", "")
+            bng = mat.get("extras", {}).get("bngMaterial")
+            if name and isinstance(bng, dict):
+                result[name] = bng
+    except Exception as exc:
+        print(f"[BeamNGSlot] Aviso leyendo extras.bngMaterial: {exc}")
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -165,37 +151,8 @@ def remove_non_vehicle_helpers(strip_dmg_and_driver=True):
     return removed
 
 
-def strip_loose_vertices():
-    """
-    BeamNG exporta en glTF un buffer compartido de vértices. Limpiar vértices sueltos
-    (sin caras conectadas) garantiza bounding boxes exactos por pieza y reduce peso.
-    """
-    cleaned_meshes = 0
-    removed_verts = 0
-    visited_meshes = set()
-
-    for obj in get_mesh_objects():
-        mesh = obj.data
-        if not mesh or mesh.name in visited_meshes:
-            continue
-        visited_meshes.add(mesh.name)
-
-        bm = bmesh.new()
-        bm.from_mesh(mesh)
-        loose = [v for v in bm.verts if len(v.link_faces) == 0]
-        if loose:
-            bmesh.ops.delete(bm, geom=loose, context="VERTS")
-            bm.to_mesh(mesh)
-            mesh.update()
-            cleaned_meshes += 1
-            removed_verts += len(loose)
-        bm.free()
-
-    return cleaned_meshes, removed_verts
-
-
 def compute_world_bounds(objects):
-    """Calcula bounding box global (min_vec, max_vec) a partir de los vértices reales."""
+    """Calcula bounding box global (min_vec, max_vec) a partir de las esquinas del bound_box."""
     min_x = min_y = min_z = float("inf")
     max_x = max_y = max_z = float("-inf")
     has_data = False
@@ -220,7 +177,7 @@ def compute_world_bounds(objects):
 
 
 def ensure_vehicle_root():
-    """Crea o recupera el Empty raíz VEHICLE_ROOT y emparenta todos los nodos de nivel superior."""
+    """Crea o recupera el Empty raíz VEHICLE_ROOT con rotación identidad."""
     root = bpy.data.objects.get("VEHICLE_ROOT")
     if root is None:
         root = bpy.data.objects.new("VEHICLE_ROOT", None)
@@ -241,11 +198,50 @@ def ensure_vehicle_root():
     return root
 
 
-def auto_orient_vehicle_forward(root, tagged_objects):
+def bake_world_rotation_and_offset(rotate_z_deg, offset_vec):
     """
-    Asegura que el frente del vehículo mire hacia +Y en Blender (= +X Forward en Unreal Engine
-    con glTFRuntime). Usa las posiciones reales de HOOD y TRUNK o DOOR_FL y DOOR_FR.
+    Aplica una rotación Z y traslación directamente en los vértices de cada malla y resetea
+    las transformaciones de los contenedores/raíz a Identidad (0,0,0).
+    Esto garantiza que en Unreal los ejes locales de TODAS las puertas, capó y baúl coincidan
+    con +X Forward / +Y Right / +Z Up (evitando que capó/baúl abran invertidos).
     """
+    rot_mat = Euler((0.0, 0.0, math.radians(rotate_z_deg)), "XYZ").to_matrix().to_4x4()
+    xform = Matrix.Translation(offset_vec) @ rot_mat
+
+    # Desemparentar temporalmente guardando matrices de mundo, transformar mallas, reemparentar a raíz limpia
+    meshes = get_mesh_objects()
+    root = bpy.data.objects.get("VEHICLE_ROOT")
+    if root is None:
+        root = bpy.data.objects.new("VEHICLE_ROOT", None)
+        root.empty_display_type = "ARROWS"
+        bpy.context.scene.collection.objects.link(root)
+
+    # Primero capturar matrices de mundo finales para cada malla
+    world_mats = {obj: xform @ obj.matrix_world.copy() for obj in meshes}
+
+    # Borrar empties intermedios innecesarios excepto VEHICLE_ROOT y SEAT_DRIVER
+    for obj in list(bpy.context.scene.objects):
+        if obj.type == "EMPTY" and obj.name not in ("VEHICLE_ROOT", "SEAT_DRIVER"):
+            bpy.data.objects.remove(obj, do_unlink=True)
+
+    root.matrix_world = Matrix.Identity(4)
+
+    for obj in meshes:
+        if obj.data.users > 1:
+            obj.data = obj.data.copy()
+        obj.parent = root
+        obj.matrix_parent_inverse = Matrix.Identity(4)
+        obj.matrix_world = Matrix.Identity(4)
+        # Hornear la transformación completa directamente en los vértices (origen en 0,0,0, rotación 0,0,0)
+        obj.data.transform(world_mats[obj])
+        obj.data.update()
+
+    bpy.context.view_layer.update()
+    return root
+
+
+def compute_auto_forward_rotation_deg(tagged_objects):
+    """Detecta qué rotación Z (múltiplo de 90°) alinea el frente del vehículo con +Y en Blender."""
     hood = tagged_objects.get("HOOD")
     trunk = tagged_objects.get("TRUNK")
     door_fl = tagged_objects.get("DOOR_FL")
@@ -265,62 +261,31 @@ def auto_orient_vehicle_forward(root, tagged_objects):
     if forward_vec is None or forward_vec.xy.length < 0.05:
         return 0.0
 
-    # Ángulo para alinear forward_vec con +Y (0, 1)
     target_angle = math.atan2(forward_vec.y, forward_vec.x)
-    desired_angle = math.pi * 0.5  # +Y
+    desired_angle = math.pi * 0.5  # +Y = +X Forward en Unreal
     delta_deg = math.degrees(desired_angle - target_angle)
-    # Redondear al múltiplo de 90° más cercano para evitar rotaciones accidentales
     snapped_deg = round(delta_deg / 90.0) * 90.0
-    if abs(snapped_deg) >= 45.0:
-        root.rotation_euler.z += math.radians(snapped_deg)
-        bpy.context.view_layer.update()
-        return snapped_deg
-    return 0.0
-
-
-def normalize_vehicle_transform(rotate_z_deg=0.0):
-    """Centra el vehículo en X/Y, apoya el punto más bajo en Z = 0 y aplica rotación Z opcional."""
-    meshes = get_mesh_objects()
-    if not meshes:
-        return {"meshes": 0, "size": (0.0, 0.0, 0.0), "min_z": 0.0}
-
-    root = ensure_vehicle_root()
-
-    if abs(rotate_z_deg) > 1e-4:
-        root.rotation_euler.z += math.radians(rotate_z_deg)
-        bpy.context.view_layer.update()
-
-    bmin, bmax = compute_world_bounds(meshes)
-    center_x = (bmin.x + bmax.x) * 0.5
-    center_y = (bmin.y + bmax.y) * 0.5
-    offset = Vector((-center_x, -center_y, -bmin.z))
-
-    root.location += offset
-    bpy.context.view_layer.update()
-
-    bmin_new, bmax_new = compute_world_bounds(meshes)
-    size = bmax_new - bmin_new
-    return {
-        "meshes": len(meshes),
-        "size": (round(size.x, 3), round(size.y, 3), round(size.z, 3)),
-        "min_z": round(bmin_new.z, 4),
-    }
+    return snapped_deg if abs(snapped_deg) >= 45.0 else 0.0
 
 
 def optimize_textures(max_size=2048, secondary_max_size=1024):
-    """
-    Reescala texturas sobredimensionadas para reducir VRAM y peso del .glb.
-    Las texturas auxiliares PBR (_r, _m, _cc, _ao, _n) se limitan a secondary_max_size.
-    """
+    """Reescala imágenes grandes (incluyendo imágenes empaquetadas en el .glb) para ahorrar VRAM."""
     resized = []
     if max_size <= 0:
         return resized
 
     for img in bpy.data.images:
-        if img.source != "FILE" or not img.has_data:
+        if img.source not in {"FILE", "GENERATED"}:
             continue
-        w, h = img.size[0], img.size[1]
-        if w <= 0 or h <= 0:
+        try:
+            # Forzar carga de dimensiones para imágenes empaquetadas desde glTF
+            w, h = img.size[0], img.size[1]
+            if w <= 0 or h <= 0:
+                img.pack()
+                w, h = img.size[0], img.size[1]
+            if w <= 0 or h <= 0:
+                continue
+        except Exception:
             continue
 
         lname = img.name.lower()
@@ -334,27 +299,36 @@ def optimize_textures(max_size=2048, secondary_max_size=1024):
             new_h = max(16, int(round(h * scale)))
             try:
                 img.scale(new_w, new_h)
-                if img.packed_file is not None:
-                    img.pack()
+                img.pack()
                 resized.append((img.name, (w, h), (new_w, new_h)))
             except Exception as exc:
-                print(f"[BeamNGSlot] Aviso: no se pudo reescalar {img.name}: {exc}")
+                print(f"[BeamNGSlot] Aviso reescalando {img.name}: {exc}")
     return resized
 
 
-def _set_bsdf_input(bsdf, names, value):
+def _set_bsdf_input(bsdf, names, value, force_unlink=False):
     for name in names:
         sock = bsdf.inputs.get(name)
-        if sock is not None and not sock.is_linked:
-            sock.default_value = value
-            return True
+        if sock is None:
+            continue
+        if sock.is_linked:
+            if not force_unlink:
+                return False
+            for link in list(sock.links):
+                bsdf.id_data.links.remove(link)
+        sock.default_value = value
+        return True
     return False
 
 
-def tune_pbr_materials():
-    """Ajusta parámetros PBR base (Principled BSDF) para exportación glTF limpia."""
-    report = {k: [] for k in MATERIAL_PROFILES}
-    report["other"] = []
+def tune_pbr_materials(bng_extras=None):
+    """
+    Aplica los metadatos reales de BeamNG (`extras.bngMaterial`: color exacto de pintura
+    `instanceColor`, Clear Coat, vidrios translúcidos) y corrige materiales sin mapa difuso
+    (cueros, plásticos negros, cromo) preservando TODAS las texturas y normal maps reales.
+    """
+    bng_extras = bng_extras or {}
+    report = {"paint": [], "glass": [], "chrome": [], "dark_interior": [], "preserved": []}
 
     for mat in bpy.data.materials:
         if not mat or not mat.use_nodes or not mat.node_tree:
@@ -364,20 +338,84 @@ def tune_pbr_materials():
             continue
 
         lower_name = mat.name.lower()
-        matched_category = None
-        for category, cfg in MATERIAL_PROFILES.items():
-            excluded = cfg.get("exclude", ())
-            if any(ex in lower_name for ex in excluded):
-                continue
-            if any(kw in lower_name for kw in cfg["keywords"]):
-                matched_category = category
-                _set_bsdf_input(bsdf, ("Roughness",), cfg["roughness"])
-                _set_bsdf_input(bsdf, ("Metallic",), cfg["metallic"])
-                _set_bsdf_input(bsdf, ("Coat Weight", "Clearcoat"), cfg["coat_weight"])
-                _set_bsdf_input(bsdf, ("Coat Roughness", "Clearcoat Roughness"), cfg["coat_roughness"])
-                break
+        base_sock = bsdf.inputs.get("Base Color")
+        has_base_tex = bool(base_sock and base_sock.is_linked)
 
-        report[matched_category or "other"].append(mat.name)
+        # Buscar metadata exacta de BeamNG (tolerando sufijos .001 de Blender)
+        clean_mat_key = re.sub(r"\.\d{3}$", "", mat.name)
+        bng = bng_extras.get(mat.name) or bng_extras.get(clean_mat_key) or {}
+
+        # 1. Pintura automotriz real con color del rol (instanceColor + Clear Coat)
+        inst_diff = bng.get("instanceDiffuse", [])
+        uses_instance_paint = (isinstance(inst_diff, list) and any(inst_diff)) or ("paint" in lower_name or "carpaint" in lower_name)
+        if uses_instance_paint and not any(ex in lower_name for ex in ("invis", "dmg", "glass")):
+            ic = bng.get("instanceColor", [0.92, 0.93, 0.94, 1.0])
+            # BeamNG almacena instanceColor en espacio sRGB [0..1]; limitar a [0..1]
+            paint_rgba = (
+                max(0.0, min(1.0, float(ic[0]))),
+                max(0.0, min(1.0, float(ic[1]))),
+                max(0.0, min(1.0, float(ic[2]))),
+                1.0,
+            )
+            # Desconectar base map oscuro si la capa 2 usa instanceDiffuse para que luzca el color real del auto
+            _set_bsdf_input(bsdf, ("Base Color",), paint_rgba, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Metallic",), 0.18, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Roughness",), 0.14, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Coat Weight", "Clearcoat"), 1.0, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Coat Roughness", "Clearcoat Roughness"), 0.03, force_unlink=True)
+            report["paint"].append((mat.name, tuple(round(v, 3) for v in paint_rgba[:3])))
+            continue
+
+        # 2. Vidrios translúcidos (sin tocar mallas de farolas que tengan textura lights_b)
+        is_glass = ("glass" in lower_name or "window" in lower_name or "windshield" in lower_name) and not any(ex in lower_name for ex in ("invis", "dmg"))
+        if is_glass:
+            _set_bsdf_input(bsdf, ("Base Color",), (0.025, 0.035, 0.04, 1.0), force_unlink=True)
+            _set_bsdf_input(bsdf, ("Metallic",), 0.0, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Roughness",), 0.03, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Alpha",), 0.28, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Coat Weight", "Clearcoat"), 0.8, force_unlink=True)
+            if hasattr(mat, "blend_method"):
+                mat.blend_method = "BLEND"
+            report["glass"].append(mat.name)
+            continue
+
+        # 3. Cromo / espejo sin textura
+        if any(k in lower_name for k in ("chrome", "mirror")) and not has_base_tex:
+            _set_bsdf_input(bsdf, ("Base Color",), (0.90, 0.92, 0.94, 1.0))
+            _set_bsdf_input(bsdf, ("Metallic",), 1.0, force_unlink=True)
+            _set_bsdf_input(bsdf, ("Roughness",), 0.06, force_unlink=True)
+            report["chrome"].append(mat.name)
+            continue
+
+        # 4. Materiales interiores / trim oscuros sin textura base (en BeamNG vienen sin baseColorMap -> blanco por defecto)
+        if not has_base_tex:
+            if "glossy_black" in lower_name or "piano" in lower_name:
+                _set_bsdf_input(bsdf, ("Base Color",), (0.015, 0.015, 0.02, 1.0))
+                _set_bsdf_input(bsdf, ("Roughness",), 0.08, force_unlink=True)
+                _set_bsdf_input(bsdf, ("Metallic",), 0.05, force_unlink=True)
+                report["dark_interior"].append(mat.name)
+                continue
+            if any(k in lower_name for k in ("black", "carpet", "belt", "abs", "rubber", "tire")):
+                _set_bsdf_input(bsdf, ("Base Color",), (0.025, 0.025, 0.028, 1.0))
+                _set_bsdf_input(bsdf, ("Roughness",), 0.72, force_unlink=True)
+                _set_bsdf_input(bsdf, ("Metallic",), 0.0, force_unlink=True)
+                report["dark_interior"].append(mat.name)
+                continue
+            if any(k in lower_name for k in ("leather", "steer", "dash", "plastic", "perf")):
+                # Cuero/plástico automotriz oscuro elegante preservando su normal map real
+                _set_bsdf_input(bsdf, ("Base Color",), (0.055, 0.052, 0.052, 1.0))
+                _set_bsdf_input(bsdf, ("Roughness",), 0.48, force_unlink=True)
+                _set_bsdf_input(bsdf, ("Metallic",), 0.0, force_unlink=True)
+                report["dark_interior"].append(mat.name)
+                continue
+            if "red" in lower_name:
+                _set_bsdf_input(bsdf, ("Base Color",), (0.55, 0.02, 0.02, 1.0))
+                _set_bsdf_input(bsdf, ("Roughness",), 0.25, force_unlink=True)
+                report["dark_interior"].append(mat.name)
+                continue
+
+        # 5. Todos los demás materiales CON textura (llantas, farolas, logos, madera, rines) se conservan intactos
+        report["preserved"].append(mat.name)
 
     return report
 
@@ -386,7 +424,6 @@ def reparent_keep_transform(child, new_parent):
     """Emparenta child bajo new_parent preservando exactamente su transformación global."""
     if child == new_parent or child.parent == new_parent:
         return
-    # Evitar ciclos de parentesco
     anc = new_parent
     while anc is not None:
         if anc == child:
@@ -427,11 +464,19 @@ def set_origin_to_world_point(obj, world_point):
     return True
 
 
+def _point_to_box_distance(pt, bmin, bmax):
+    dx = max(bmin.x - pt.x, 0.0, pt.x - bmax.x)
+    dy = max(bmin.y - pt.y, 0.0, pt.y - bmax.y)
+    dz = max(bmin.z - pt.z, 0.0, pt.z - bmax.z)
+    return math.sqrt(dx * dx + dy * dy + dz * dz)
+
+
 def detect_tag_and_group_parts():
     """
     1. Detecta paneles principales (DOOR_FL, DOOR_FR, DOOR_RL, DOOR_RR, HOOD, TRUNK).
-    2. Emparenta automáticamente vidrios, espejos, molduras y luces de cada puerta/baúl
-       al panel correspondiente para que se muevan en bloque al abrir en Unreal.
+    2. Emparenta subpiezas por nombre (doorglass, mirrors, trim, tailgate glass/CHMSL, wiper_R, lettering).
+    3. Emparenta espacialmente logos, emblemas, placas y limpiaparabrisas pequeños cuya caja quede
+       pegada (<= 16 cm) al portón trasero, capó o puertas para que NADA quede flotando al abrir.
     """
     meshes = get_mesh_objects()
     tagged_objects = {}
@@ -460,28 +505,63 @@ def detect_tag_and_group_parts():
                 best_obj.name = f"{tag}_{best_obj.name}"
             tagged_objects[tag] = best_obj
 
-    # Emparentar subpiezas (doorglass, mirrors, trim, tailgate glass/CHMSL) a su parte principal
     parented_count = 0
     main_set = set(tagged_objects.values())
+    already_grouped = set(main_set)
+
+    # Paso 1: Emparentamiento por patrones de nombre
     for tag, parent_obj in tagged_objects.items():
         sub_pats = SUBPART_PATTERNS.get(tag, [])
         if not sub_pats:
             continue
         for obj in meshes:
-            if obj in main_set:
+            if obj in already_grouped:
                 continue
             lname = obj.name.lower()
             if any(re.search(pat, lname) for pat in sub_pats):
                 reparent_keep_transform(obj, parent_obj)
+                already_grouped.add(obj)
                 parented_count += 1
+
+    # Paso 2: Emparentamiento espacial para logos, placas, emblemas y accesorios pegados a TRUNK/HOOD/DOORS
+    part_bounds = {tag: compute_world_bounds([obj]) for tag, obj in tagged_objects.items()}
+    for obj in meshes:
+        if obj in already_grouped:
+            continue
+        lname = obj.name.lower()
+        if not any(h in lname for h in SPATIAL_ATTACHMENT_HINTS):
+            continue
+        # Ignorar logos de ruedas / llantas y limpiaparabrisas delanteros fijos al torpedo
+        if any(skip in lname for skip in ("wheel", "rim", "tire", "steer", "stalk", "wipers_f", "wiper_f", "plate_f")):
+            continue
+
+        omin, omax = compute_world_bounds([obj])
+        osize = omax - omin
+        # Solo piezas pequeñas/medianas (emblemas, placas, limpiaparabrisas, molduras)
+        if max(osize.x, osize.y, osize.z) > 1.35:
+            continue
+        ocenter = (omin + omax) * 0.5
+
+        best_tag = None
+        best_dist = 0.18  # 18 cm máximo
+        for tag, (pmin, pmax) in part_bounds.items():
+            d = _point_to_box_distance(ocenter, pmin, pmax)
+            if d < best_dist:
+                best_dist = d
+                best_tag = tag
+
+        if best_tag is not None:
+            reparent_keep_transform(obj, tagged_objects[best_tag])
+            already_grouped.add(obj)
+            parented_count += 1
 
     return tagged_objects, parented_count
 
 
 def apply_auto_hinge_pivots(tagged_objects):
     """
-    Calcula un pivote de bisagra realista en el borde físico de cada parte articulada
-    (asumiendo el vehículo ya orientado hacia +Y Forward, +X Right, +Z Up).
+    Calcula pivotes de bisagra en el borde físico de cada parte articulada
+    (con ejes ya horneados a Identidad: +Y Forward, +X Right, +Z Up).
     """
     pivots = {}
     for tag, obj in tagged_objects.items():
@@ -492,16 +572,12 @@ def apply_auto_hinge_pivots(tagged_objects):
         center = (bmin + bmax) * 0.5
 
         if tag in ("DOOR_FL", "DOOR_RL"):
-            # Bisagra en borde delantero-exterior izquierdo (-X, +Y)
             hinge = Vector((bmin.x + 0.02, bmax.y - 0.04, center.z))
         elif tag in ("DOOR_FR", "DOOR_RR"):
-            # Bisagra en borde delantero-exterior derecho (+X, +Y)
             hinge = Vector((bmax.x - 0.02, bmax.y - 0.04, center.z))
         elif tag == "HOOD":
-            # Bisagra en borde trasero-superior (cerca del parabrisas, -Y, +Z)
             hinge = Vector((center.x, bmin.y + 0.04, bmax.z - 0.02))
         elif tag == "TRUNK":
-            # Bisagra en borde superior-delantero (techo/portón, +Y, +Z)
             hinge = Vector((center.x, bmax.y - 0.04, bmax.z - 0.02))
         else:
             continue
@@ -513,14 +589,10 @@ def apply_auto_hinge_pivots(tagged_objects):
 
 
 def ensure_driver_seat_anchor():
-    """
-    Crea el Empty SEAT_DRIVER orientado hacia +Y (frente del carro).
-    Si existe una malla de asiento del conductor (*seat_FL* / *seat_L*), lo coloca
-    justo a la altura de los ojos sobre ese asiento.
-    """
+    """Ubica SEAT_DRIVER a la altura de los ojos sobre el asiento del conductor mirando hacia +Y."""
     existing = bpy.data.objects.get("SEAT_DRIVER")
     if existing is not None:
-        return existing
+        bpy.data.objects.remove(existing, do_unlink=True)
 
     root = ensure_vehicle_root()
     meshes = get_mesh_objects()
@@ -535,7 +607,6 @@ def ensure_driver_seat_anchor():
     if seat_mesh is not None:
         smin, smax = compute_world_bounds([seat_mesh])
         scenter = (smin + smax) * 0.5
-        # Altura aproximada de ojos sobre el asiento del conductor
         seat_pos = Vector((scenter.x, scenter.y - 0.04, smax.z - 0.10))
     else:
         bmin, bmax = compute_world_bounds(meshes)
@@ -548,13 +619,13 @@ def ensure_driver_seat_anchor():
     seat.empty_display_size = 0.22
     bpy.context.scene.collection.objects.link(seat)
     seat.parent = root
-    seat.matrix_parent_inverse = root.matrix_world.inverted()
+    seat.matrix_parent_inverse = Matrix.Identity(4)
     seat.matrix_world = Matrix.Translation(seat_pos)
     return seat
 
 
 def export_showroom_glb(filepath, use_jpeg=True):
-    """Exporta la escena optimizada a formato .glb compatible con glTFRuntime en UE 5.9."""
+    """Exporta el .glb optimizado preservando todas las texturas, normal maps y Clear Coat."""
     out_path = Path(filepath)
     out_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -573,8 +644,9 @@ def export_showroom_glb(filepath, use_jpeg=True):
         "export_animations": False,
     }
     if use_jpeg:
-        export_kwargs["export_image_format"] = "JPEG"
-        export_kwargs["export_image_quality"] = 85
+        # "AUTO" usa JPEG para texturas opacas y mantiene PNG solo cuando hay canal alfa real
+        export_kwargs["export_image_format"] = "AUTO"
+        export_kwargs["export_image_quality"] = 88
 
     try:
         bpy.ops.export_scene.gltf(**export_kwargs)
@@ -586,28 +658,67 @@ def export_showroom_glb(filepath, use_jpeg=True):
     return str(out_path)
 
 
-def run_full_pipeline(max_tex_size=2048, secondary_tex_size=1024, rotate_z_deg=0.0, auto_orient=True, auto_hinges=True, strip_dmg_and_driver=True):
+def run_full_pipeline(
+    max_tex_size=2048,
+    secondary_tex_size=1024,
+    rotate_z_deg=0.0,
+    auto_orient=True,
+    auto_hinges=True,
+    strip_dmg_and_driver=True,
+    source_glb_path=None,
+):
+    bng_extras = read_beamng_material_extras(source_glb_path)
     removed = remove_non_vehicle_helpers(strip_dmg_and_driver=strip_dmg_and_driver)
-    cleaned_meshes, removed_verts = strip_loose_vertices()
-    root = ensure_vehicle_root()
 
-    tagged_objects, parented_subparts = detect_tag_and_group_parts()
-
+    # Detectar primero los paneles principales para conocer orientación antes de hornear
+    pre_tagged, _ = detect_tag_and_group_parts()
     auto_rot = 0.0
     if auto_orient and abs(rotate_z_deg) < 1e-4:
-        auto_rot = auto_orient_vehicle_forward(root, tagged_objects)
+        auto_rot = compute_auto_forward_rotation_deg(pre_tagged)
+    total_rot = auto_rot + rotate_z_deg
 
-    norm_info = normalize_vehicle_transform(rotate_z_deg=rotate_z_deg)
+    # Calcular desplazamiento tras la rotación para centrar X/Y y apoyar Z=0 exactamente
+    meshes = get_mesh_objects()
+    rot_mat = Euler((0.0, 0.0, math.radians(total_rot)), "XYZ").to_matrix().to_4x4()
+    min_x = min_y = min_z = float("inf")
+    max_x = max_y = max_z = float("-inf")
+    for obj in meshes:
+        if not obj.data or len(obj.data.vertices) == 0:
+            continue
+        m = rot_mat @ obj.matrix_world
+        for corner in obj.bound_box:
+            pt = m @ Vector(corner)
+            min_x = min(min_x, pt.x)
+            min_y = min(min_y, pt.y)
+            min_z = min(min_z, pt.z)
+            max_x = max(max_x, pt.x)
+            max_y = max(max_y, pt.y)
+            max_z = max(max_z, pt.z)
+
+    offset = Vector((-(min_x + max_x) * 0.5, -(min_y + max_y) * 0.5, -min_z)) if min_x < float("inf") else Vector((0, 0, 0))
+
+    # Hornear rotación y posición a ejes identidad (+Y Forward, +X Right, +Z Up)
+    bake_world_rotation_and_offset(total_rot, offset)
+
+    # Ahora emparentar subpiezas (incluidos logos/placas/limpiaparabrisas por proximidad) y fijar bisagras
+    tagged_objects, parented_subparts = detect_tag_and_group_parts()
     hinges = apply_auto_hinge_pivots(tagged_objects) if auto_hinges else {}
+
+    bmin_new, bmax_new = compute_world_bounds(get_mesh_objects())
+    size = bmax_new - bmin_new
+    norm_info = {
+        "meshes": len(get_mesh_objects()),
+        "size": (round(size.x, 3), round(size.y, 3), round(size.z, 3)),
+        "min_z": round(bmin_new.z, 4),
+    }
+
     resized_textures = optimize_textures(max_size=max_tex_size, secondary_max_size=secondary_tex_size)
-    mat_report = tune_pbr_materials()
+    mat_report = tune_pbr_materials(bng_extras=bng_extras)
     seat = ensure_driver_seat_anchor()
 
     return {
         "removed_helpers": len(removed),
-        "cleaned_meshes": cleaned_meshes,
-        "removed_verts": removed_verts,
-        "auto_rotate_z": auto_rot,
+        "auto_rotate_z": total_rot,
         "normalize": norm_info,
         "resized_textures": resized_textures,
         "materials": mat_report,
@@ -623,37 +734,11 @@ def run_full_pipeline(max_tex_size=2048, secondary_tex_size=1024, rotate_z_deg=0
 # ---------------------------------------------------------------------------
 
 class BEAMNGSLOT_PG_Settings(bpy.types.PropertyGroup):
-    max_tex_size: bpy.props.IntProperty(
-        name="Textura máx. (px)",
-        description="Tamaño máximo para texturas principales (albedo)",
-        default=2048,
-        min=256,
-        max=4096,
-    )
-    secondary_tex_size: bpy.props.IntProperty(
-        name="Mapas PBR máx. (px)",
-        description="Tamaño máximo para mapas auxiliares (roughness, metallic, AO, normal)",
-        default=1024,
-        min=256,
-        max=2048,
-    )
-    rotate_z_deg: bpy.props.FloatProperty(
-        name="Rotación Z manual (°)",
-        description="Rotación horizontal manual adicional (0 = autodetección hacia +Y)",
-        default=0.0,
-        min=-180.0,
-        max=180.0,
-    )
-    strip_dmg_and_driver: bpy.props.BoolProperty(
-        name="Limpiar _dmg / conductor / invis",
-        description="Elimina vidrios dañados (_dmg), mallas invisibles y props de conductor (hotw_*)",
-        default=True,
-    )
-    auto_hinges: bpy.props.BoolProperty(
-        name="Calcular bisagras automáticamente",
-        description="Ubica el pivote estimado de puertas, capó y baúl automáticamente",
-        default=True,
-    )
+    max_tex_size: bpy.props.IntProperty(name="Textura máx. (px)", default=2048, min=256, max=4096)
+    secondary_tex_size: bpy.props.IntProperty(name="Mapas PBR máx. (px)", default=1024, min=256, max=2048)
+    rotate_z_deg: bpy.props.FloatProperty(name="Rotación Z manual (°)", default=0.0, min=-180.0, max=180.0)
+    strip_dmg_and_driver: bpy.props.BoolProperty(name="Limpiar _dmg / conductor / invis", default=True)
+    auto_hinges: bpy.props.BoolProperty(name="Calcular bisagras automáticamente", default=True)
     export_dir: bpy.props.StringProperty(
         name="Carpeta GarageData/cars",
         subtype="DIR_PATH",
@@ -661,10 +746,7 @@ class BEAMNGSLOT_PG_Settings(bpy.types.PropertyGroup):
         if "__file__" in globals() and len(Path(__file__).resolve().parents) > 2
         else "",
     )
-    export_name: bpy.props.StringProperty(
-        name="Nombre archivo (.glb)",
-        default="vehicle_01",
-    )
+    export_name: bpy.props.StringProperty(name="Nombre archivo (.glb)", default="vehicle_01")
     part_tag: bpy.props.EnumProperty(
         name="Etiqueta",
         items=[(t, t, f"Etiquetar malla seleccionada como {t}") for t in INTERACTABLE_TAGS],
@@ -675,7 +757,6 @@ class BEAMNGSLOT_PG_Settings(bpy.types.PropertyGroup):
 class BEAMNGSLOT_OT_RunPipeline(bpy.types.Operator):
     bl_idname = "beamngslot.run_pipeline"
     bl_label = "Preparar Vehículo (Automático)"
-    bl_description = "Limpia mallas basura, centra en Z=0, emparenta vidrios/espejos a puertas, calcula bisagras y optimiza texturas"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -690,9 +771,8 @@ class BEAMNGSLOT_OT_RunPipeline(bpy.types.Operator):
         )
         self.report(
             {"INFO"},
-            f"Listo: {res['normalize']['meshes']} mallas, {res['removed_helpers']} limpiadas, "
-            f"{len(res['tagged_parts'])} partes ({res['parented_subparts']} subpiezas agrupadas), "
-            f"{len(res['resized_textures'])} texturas optimizadas.",
+            f"Listo: {res['normalize']['meshes']} mallas, {len(res['tagged_parts'])} partes "
+            f"({res['parented_subparts']} subpiezas), {len(res['resized_textures'])} texturas optimizadas.",
         )
         return {"FINISHED"}
 
@@ -700,7 +780,6 @@ class BEAMNGSLOT_OT_RunPipeline(bpy.types.Operator):
 class BEAMNGSLOT_OT_SetHingeToCursor(bpy.types.Operator):
     bl_idname = "beamngslot.set_hinge_to_cursor"
     bl_label = "Fijar Bisagra al Cursor 3D"
-    bl_description = "Mueve el pivote de rotación de la malla seleccionada al Cursor 3D sin desplazar geometría ni hijos"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -708,7 +787,6 @@ class BEAMNGSLOT_OT_SetHingeToCursor(bpy.types.Operator):
         if not obj or obj.type != "MESH":
             self.report({"WARNING"}, "Selecciona primero la malla de la puerta, capó o baúl.")
             return {"CANCELLED"}
-
         cursor_pos = context.scene.cursor.location.copy()
         set_origin_to_world_point(obj, cursor_pos)
         self.report({"INFO"}, f"Bisagra fijada en {tuple(round(v, 3) for v in cursor_pos)} para '{obj.name}'.")
@@ -718,7 +796,6 @@ class BEAMNGSLOT_OT_SetHingeToCursor(bpy.types.Operator):
 class BEAMNGSLOT_OT_TagSelectedPart(bpy.types.Operator):
     bl_idname = "beamngslot.tag_selected_part"
     bl_label = "Etiquetar Malla Seleccionada"
-    bl_description = "Renombra el objeto activo con el prefijo estándar de BeamNGSlot"
     bl_options = {"REGISTER", "UNDO"}
 
     def execute(self, context):
@@ -726,7 +803,6 @@ class BEAMNGSLOT_OT_TagSelectedPart(bpy.types.Operator):
         if not obj or obj.type != "MESH":
             self.report({"WARNING"}, "Selecciona primero una malla.")
             return {"CANCELLED"}
-
         tag = context.scene.beamngslot_props.part_tag
         clean_name = obj.name
         for known in INTERACTABLE_TAGS:
@@ -741,7 +817,6 @@ class BEAMNGSLOT_OT_TagSelectedPart(bpy.types.Operator):
 class BEAMNGSLOT_OT_ExportGlb(bpy.types.Operator):
     bl_idname = "beamngslot.export_glb"
     bl_label = "Exportar a GarageData/cars"
-    bl_description = "Exporta el vehículo optimizado en formato .glb para Unreal Engine 5.9"
 
     def execute(self, context):
         props = context.scene.beamngslot_props
@@ -749,8 +824,7 @@ class BEAMNGSLOT_OT_ExportGlb(bpy.types.Operator):
         name = props.export_name.strip() or "vehicle"
         if not name.lower().endswith(".glb"):
             name += ".glb"
-        out_path = os.path.join(export_dir, name)
-        saved = export_showroom_glb(out_path, use_jpeg=True)
+        saved = export_showroom_glb(os.path.join(export_dir, name), use_jpeg=True)
         self.report({"INFO"}, f"Exportado correctamente: {saved}")
         return {"FINISHED"}
 
@@ -847,6 +921,7 @@ def _run_cli(args):
         auto_orient=True,
         auto_hinges=not args.no_auto_hinges,
         strip_dmg_and_driver=not args.keep_dmg,
+        source_glb_path=str(in_path),
     )
     out_file = export_showroom_glb(args.output, use_jpeg=True)
 
@@ -856,15 +931,14 @@ def _run_cli(args):
     print("[BeamNGSlot] === RESUMEN DE PROCESAMIENTO ===")
     print(f"  Tamaño              : {in_mb:.2f} MB -> {out_mb:.2f} MB")
     print(f"  Mallas finales      : {report['normalize']['meshes']} (limpiadas: {report['removed_helpers']})")
-    print(f"  Vértices sueltos    : {report['removed_verts']} eliminados en {report['cleaned_meshes']} mallas")
-    print(f"  Auto-rotación Z (°) : {report['auto_rotate_z']}")
-    print(f"  Dimensiones (m)     : {report['normalize']['size']}")
-    print(f"  Base Z (m)          : {report['normalize']['min_z']}")
+    print(f"  Auto-rotación Z (°) : {report['auto_rotate_z']} (horneada a identidad)")
+    print(f"  Dimensiones (m)     : {report['normalize']['size']} | Base Z: {report['normalize']['min_z']}")
     print(f"  Texturas optimizadas: {len(report['resized_textures'])}")
+    print(f"  Pinturas BeamNG     : {report['materials']['paint']}")
+    print(f"  Interior oscuro     : {report['materials']['dark_interior']}")
     print(f"  Partes etiquetadas  : {report['tagged_parts']}")
     print(f"  Subpiezas agrupadas : {report['parented_subparts']}")
     print(f"  Bisagras auto       : {report['hinges']}")
-    print(f"  Ancla interior      : {report['seat']}")
     print(f"  Exportado en        : {out_file}")
 
 
