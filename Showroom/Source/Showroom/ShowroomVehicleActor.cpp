@@ -225,7 +225,7 @@ void AShowroomVehicleActor::ApplyMaterialOverridesToMesh(UStaticMeshComponent* M
 			OverrideMaster = MaterialOverrides.EmissiveLightMaterial;
 			bIsLightSlot = true;
 		}
-		else if (LowerSlot.Contains(TEXT("chrome")) || LowerSlot.Contains(TEXT("alloy")) || LowerSlot.Contains(TEXT("silver")))
+		else if (LowerSlot.Contains(TEXT("chrome")) && !LowerSlot.Contains(TEXT("wheel")) && !LowerSlot.Contains(TEXT("black")))
 		{
 			OverrideMaster = MaterialOverrides.ChromeMaterial;
 		}

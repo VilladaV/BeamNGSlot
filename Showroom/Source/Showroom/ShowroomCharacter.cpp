@@ -23,6 +23,8 @@ AShowroomCharacter::AShowroomCharacter()
 	FirstPersonCamera->SetupAttachment(GetCapsuleComponent());
 	FirstPersonCamera->SetRelativeLocation(FVector(0.0f, 0.0f, 70.0f));
 	FirstPersonCamera->bUsePawnControlRotation = true;
+	FirstPersonCamera->SetFieldOfView(DefaultCameraFOV);
+	TargetCameraFOV = DefaultCameraFOV;
 
 	bUseControllerRotationPitch = false;
 	bUseControllerRotationYaw = true;
@@ -62,6 +64,8 @@ void AShowroomCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 
 	PlayerInputComponent->BindAxisKey(EKeys::MouseX, this, &AShowroomCharacter::OnMouseX);
 	PlayerInputComponent->BindAxisKey(EKeys::MouseY, this, &AShowroomCharacter::OnMouseY);
+	PlayerInputComponent->BindKey(EKeys::MouseScrollUp, IE_Pressed, this, &AShowroomCharacter::OnZoomIn);
+	PlayerInputComponent->BindKey(EKeys::MouseScrollDown, IE_Pressed, this, &AShowroomCharacter::OnZoomOut);
 
 	PlayerInputComponent->BindKey(EKeys::E, IE_Pressed, this, &AShowroomCharacter::OnInteractPart);
 	PlayerInputComponent->BindKey(EKeys::F, IE_Pressed, this, &AShowroomCharacter::OnToggleInterior);
@@ -75,6 +79,12 @@ void AShowroomCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
 void AShowroomCharacter::Tick(float DeltaTime)
 {
 	Super::Tick(DeltaTime);
+
+	if (FirstPersonCamera && !FMath::IsNearlyEqual(FirstPersonCamera->FieldOfView, TargetCameraFOV, 0.05f))
+	{
+		const float NewFOV = FMath::FInterpTo(FirstPersonCamera->FieldOfView, TargetCameraFOV, DeltaTime, 10.0f);
+		FirstPersonCamera->SetFieldOfView(NewFOV);
+	}
 
 	if (!bInsideVehicle)
 	{
@@ -105,6 +115,16 @@ void AShowroomCharacter::OnMouseY(float Value)
 	{
 		AddControllerPitchInput(-Value);
 	}
+}
+
+void AShowroomCharacter::OnZoomIn()
+{
+	TargetCameraFOV = FMath::Clamp(TargetCameraFOV - 6.0f, MinCameraFOV, MaxCameraFOV);
+}
+
+void AShowroomCharacter::OnZoomOut()
+{
+	TargetCameraFOV = FMath::Clamp(TargetCameraFOV + 6.0f, MinCameraFOV, MaxCameraFOV);
 }
 
 void AShowroomCharacter::UpdateMovementFromKeys(float DeltaTime)

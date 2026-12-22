@@ -26,6 +26,18 @@
 		{
 			"Name": "EnhancedInput",
 			"Enabled": true
+		},
+		{
+			"Name": "HDRIBackdrop",
+			"Enabled": true
+		},
+		{
+			"Name": "ColorGrading",
+			"Enabled": true
+		},
+		{
+			"Name": "LightMixer",
+			"Enabled": true
 		}
 	]
 }
