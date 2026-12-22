@@ -1,7 +1,164 @@
 {
-  "$schema": "./garage.schema.json",
-  "version": 1,
-  "cars_folder": "cars",
-  "slots": [],
-  "vehicles": []
+	"$schema": "./garage.schema.json",
+	"version": 1,
+	"cars_folder": "cars",
+	"slots": [
+		{
+			"slot_id": "slot_01",
+			"label": "Studio Center",
+			"zone": "studio_hero",
+			"transform":
+			{
+				"location":
+				{
+					"x": 0,
+					"y": 0,
+					"z": 0
+				},
+				"rotation":
+				{
+					"pitch": 0,
+					"yaw": 0,
+					"roll": 0
+				},
+				"scale": 1
+			}
+		},
+		{
+			"slot_id": "slot_02",
+			"label": "Studio Left",
+			"zone": "studio_row1",
+			"transform":
+			{
+				"location":
+				{
+					"x": 0,
+					"y": -380,
+					"z": 0
+				},
+				"rotation":
+				{
+					"pitch": 0,
+					"yaw": 12,
+					"roll": 0
+				},
+				"scale": 1
+			}
+		},
+		{
+			"slot_id": "slot_03",
+			"label": "Studio Right",
+			"zone": "studio_row1",
+			"transform":
+			{
+				"location":
+				{
+					"x": 0,
+					"y": 380,
+					"z": 0
+				},
+				"rotation":
+				{
+					"pitch": 0,
+					"yaw": -12,
+					"roll": 0
+				},
+				"scale": 1
+			}
+		},
+		{
+			"slot_id": "slot_04",
+			"label": "Studio Rear 1",
+			"zone": "studio_row2",
+			"transform":
+			{
+				"location":
+				{
+					"x": -620,
+					"y": -320,
+					"z": 0
+				},
+				"rotation":
+				{
+					"pitch": 0,
+					"yaw": 0,
+					"roll": 0
+				},
+				"scale": 1
+			}
+		},
+		{
+			"slot_id": "slot_05",
+			"label": "Studio Rear 2",
+			"zone": "studio_row2",
+			"transform":
+			{
+				"location":
+				{
+					"x": -620,
+					"y": 0,
+					"z": 0
+				},
+				"rotation":
+				{
+					"pitch": 0,
+					"yaw": 0,
+					"roll": 0
+				},
+				"scale": 1
+			}
+		},
+		{
+			"slot_id": "slot_06",
+			"label": "Studio Rear 3",
+			"zone": "studio_row2",
+			"transform":
+			{
+				"location":
+				{
+					"x": -620,
+					"y": 320,
+					"z": 0
+				},
+				"rotation":
+				{
+					"pitch": 0,
+					"yaw": 0,
+					"roll": 0
+				},
+				"scale": 1
+			}
+		}
+	],
+	"vehicles": [
+		{
+			"id": "volvo_xc90",
+			"display_name": "volvo xc90",
+			"file": "volvo_xc90.glb",
+			"visible": true,
+			"placement_mode": "slot",
+			"slot_id": "slot_01",
+			"transform":
+			{
+				"location":
+				{
+					"x": 0,
+					"y": 0,
+					"z": 0
+				},
+				"rotation":
+				{
+					"pitch": 0,
+					"yaw": 0,
+					"roll": 0
+				},
+				"scale": 1
+			},
+			"state":
+			{
+				"lights_on": false,
+				"open_parts": []
+			}
+		}
+	]
 }
