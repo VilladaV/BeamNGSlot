@@ -18,15 +18,20 @@ Showroom/Plugins/*/Intermediate/
 Showroom/Plugins/glTFRuntime/
 tools/BeamNGLevelImporter/
 
-# Assets 3D exportados y archivos pesados de usuario
+# Assets 3D exportados y archivos pesados de usuario / terceros
 GarageData/cars/*.glb
 GarageData/cars/*.gltf
 GarageData/cars/*.bin
+Showroom/Content/BeamNG*/
+Showroom/Content/Private/
 *.blend
 *.blend1
 *.fbx
 *.uasset
 *.umap
+# Permitir únicamente los assets originales y livianos del showroom base
+!Showroom/Content/Maps/L_Showroom.umap
+!Showroom/Content/Materials/M_Showroom_*.uasset
 
 # Sistema operativo y Python
 .DS_Store
