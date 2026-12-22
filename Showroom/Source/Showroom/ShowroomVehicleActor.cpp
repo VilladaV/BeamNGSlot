@@ -211,16 +211,21 @@ void AShowroomVehicleActor::ApplyMaterialOverridesToMesh(UStaticMeshComponent* M
 		UMaterialInterface* OverrideMaster = nullptr;
 		bool bIsLightSlot = false;
 
-		if (LowerSlot.Contains(TEXT("light")) || LowerSlot.Contains(TEXT("headlight")) || LowerSlot.Contains(TEXT("taillight")) || LowerSlot.Contains(TEXT("signal")))
+		if (LowerSlot.Contains(TEXT("invis")) || LowerSlot.Contains(TEXT("dmg")) || LowerSlot.Contains(TEXT("anchor")))
+		{
+			continue;
+		}
+
+		if (LowerSlot.Contains(TEXT("glass")) || LowerSlot.Contains(TEXT("window")) || LowerSlot.Contains(TEXT("windshield")))
+		{
+			OverrideMaster = MaterialOverrides.GlassMaterial;
+		}
+		else if (LowerSlot.Contains(TEXT("light")) || LowerSlot.Contains(TEXT("headlight")) || LowerSlot.Contains(TEXT("taillight")) || LowerSlot.Contains(TEXT("signal")))
 		{
 			OverrideMaster = MaterialOverrides.EmissiveLightMaterial;
 			bIsLightSlot = true;
 		}
-		else if (LowerSlot.Contains(TEXT("glass")) || LowerSlot.Contains(TEXT("window")) || LowerSlot.Contains(TEXT("windshield")))
-		{
-			OverrideMaster = MaterialOverrides.GlassMaterial;
-		}
-		else if (LowerSlot.Contains(TEXT("chrome")) || LowerSlot.Contains(TEXT("rim")) || LowerSlot.Contains(TEXT("alloy")))
+		else if (LowerSlot.Contains(TEXT("chrome")) || LowerSlot.Contains(TEXT("alloy")) || LowerSlot.Contains(TEXT("silver")))
 		{
 			OverrideMaster = MaterialOverrides.ChromeMaterial;
 		}
@@ -228,7 +233,7 @@ void AShowroomVehicleActor::ApplyMaterialOverridesToMesh(UStaticMeshComponent* M
 		{
 			OverrideMaster = MaterialOverrides.RubberMaterial;
 		}
-		else if (LowerSlot.Contains(TEXT("paint")) || LowerSlot.Contains(TEXT("body")) || LowerSlot.Contains(TEXT("carpaint")))
+		else if (LowerSlot.Contains(TEXT("paint")) || LowerSlot.Contains(TEXT("carpaint")))
 		{
 			OverrideMaster = MaterialOverrides.CarPaintMaterial;
 		}
@@ -286,18 +291,23 @@ EShowroomPartType AShowroomVehicleActor::DetectPartTypeFromName(const FString& N
 
 FRotator AShowroomVehicleActor::GetOpenRotationOffsetForType(EShowroomPartType PartType) const
 {
+	// En Unreal (+X Forward, +Y Right, +Z Up, sistema mano izquierda):
+	// - Puerta delantera-izquierda (extiende hacia -X): +Yaw la abre hacia afuera (-Y).
+	// - Puerta delantera-derecha (extiende hacia -X): -Yaw la abre hacia afuera (+Y).
+	// - Capó (bisagra trasera, extiende hacia +X): +Pitch lo levanta hacia +Z.
+	// - Baúl/Portón (bisagra superior, extiende hacia -X/-Z): -Pitch lo levanta hacia +Z.
 	switch (PartType)
 	{
 	case EShowroomPartType::DoorFL:
 	case EShowroomPartType::DoorRL:
-		return FRotator(0.0, -DoorOpenAngleDeg, 0.0);
+		return FRotator(0.0, DoorOpenAngleDeg, 0.0);
 	case EShowroomPartType::DoorFR:
 	case EShowroomPartType::DoorRR:
-		return FRotator(0.0, DoorOpenAngleDeg, 0.0);
+		return FRotator(0.0, -DoorOpenAngleDeg, 0.0);
 	case EShowroomPartType::Hood:
-		return FRotator(-HoodOpenAngleDeg, 0.0, 0.0);
+		return FRotator(HoodOpenAngleDeg, 0.0, 0.0);
 	case EShowroomPartType::Trunk:
-		return FRotator(TrunkOpenAngleDeg, 0.0, 0.0);
+		return FRotator(-TrunkOpenAngleDeg, 0.0, 0.0);
 	default:
 		return FRotator::ZeroRotator;
 	}
